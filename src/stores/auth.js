@@ -6,21 +6,24 @@ export const useAuthStore = defineStore('auth', () => {
   const token = ref(localStorage.getItem('formforge_token') || null)
   const admin = ref(JSON.parse(localStorage.getItem('formforge_admin') || 'null'))
 
-  const isAuthenticated = computed(() => !!token.value)
+  const isAuthenticated = computed(() => !!admin.value)
 
   /**
    * Login with username and password.
    * Stores JWT token in localStorage on success.
    */
   async function login(username, password) {
-    const res = await axios.post('/api/auth/login', { username, password })
-    token.value = res.data.token
-    admin.value = res.data.admin
-    localStorage.setItem('formforge_token', res.data.token)
-    localStorage.setItem('formforge_admin', JSON.stringify(res.data.admin))
-    // Set default auth header
-    axios.defaults.headers.common['Authorization'] = `Bearer ${res.data.token}`
-    return res.data
+    // server expects { email, password } and sets an HttpOnly cookie on success
+    const res = await axios.post('/api/auth/login', { email: username, password })
+    if (!res.data || !res.data.ok) throw new Error('Invalid email or password')
+    // fetch current user info (cookie-based session)
+    const me = await axios.get('/api/auth/me')
+    admin.value = me.data.email ? { email: me.data.email } : null
+    localStorage.setItem('formforge_admin', JSON.stringify(admin.value))
+    // clear any stored token
+    token.value = null
+    localStorage.removeItem('formforge_token')
+    return { ok: true, admin: admin.value }
   }
 
   /**
@@ -37,9 +40,14 @@ export const useAuthStore = defineStore('auth', () => {
   /**
    * Initialize auth header from stored token on app load.
    */
-  function initAuth() {
-    if (token.value) {
-      axios.defaults.headers.common['Authorization'] = `Bearer ${token.value}`
+  async function initAuth() {
+    try {
+      const me = await axios.get('/api/auth/me')
+      admin.value = me.data.email ? { email: me.data.email } : null
+      localStorage.setItem('formforge_admin', JSON.stringify(admin.value))
+    } catch (e) {
+      admin.value = null
+      localStorage.removeItem('formforge_admin')
     }
   }
 
